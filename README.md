@@ -81,7 +81,7 @@ dotnet build Novolis.MachineLearning.slnx
 dotnet run --project tests/Novolis.MachineLearning.Unit
 ```
 
-Neural tests use TUnit 1.x as executables (not `dotnet test` on .NET 10 SDK until CI adapter is updated).
+Neural tests use TUnit 1.x as executables (not `dotnet test` on .NET 11 SDK until CI adapter is updated).
 
 ## Publishing
 

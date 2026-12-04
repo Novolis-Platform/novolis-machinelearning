@@ -14,7 +14,7 @@ Store trained models as **CodeGen dump** C# fixtures (neural snapshots) and as M
 dotnet add package Novolis.MachineLearning.Dump
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`). Uses `Novolis.CodeGen.Reflection.Dump`.
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`). Uses `Novolis.CodeGen.Reflection.Dump`.
 
 ## Quick start
 

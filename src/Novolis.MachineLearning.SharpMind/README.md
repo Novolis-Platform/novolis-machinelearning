@@ -14,7 +14,7 @@ Optional SharpMind-backed tiny from-scratch text training adapter.
 dotnet add package Novolis.MachineLearning.SharpMind
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`).
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`).
 
 ## Quick start
 

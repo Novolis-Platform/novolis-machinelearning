@@ -14,7 +14,7 @@ Dense feed-forward networks with supervised training and JSON file persistence.
 dotnet add package Novolis.MachineLearning.Neural
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (`net10.0`).
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (`net11.0`).
 
 ## Quick start
 
