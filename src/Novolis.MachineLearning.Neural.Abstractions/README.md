@@ -45,5 +45,5 @@ Reference this package for mocks; use `Novolis.MachineLearning.Neural` for the d
 
 ## Support
 
-Pre-release (`2026.1.*` on GitHub Packages).
+Pre-release (`2027.0.*` on GitHub Packages).
 

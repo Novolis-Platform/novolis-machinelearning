@@ -47,5 +47,5 @@ For custom neural policies, combine with `Novolis.MachineLearning.Neural` instea
 
 ## Support
 
-Pre-release (`2026.1.*` on GitHub Packages).
+Pre-release (`2027.0.*` on GitHub Packages).
 

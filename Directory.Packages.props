@@ -25,7 +25,7 @@
     <PackageVersion Include="Microsoft.ML.TimeSeries" Version="5.0.1" />
     <PackageVersion Include="Microsoft.ML.Tokenizers" Version="2.0.1" />
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100" />
-    <PackageVersion Include="Novolis.CodeGen.Reflection.Dump" Version="2026.1.*" />
+    <PackageVersion Include="Novolis.CodeGen.Reflection.Dump" Version="2027.0.*" />
     <PackageVersion Include="SharpMind.Core" Version="1.0.8" />
     <PackageVersion Include="SharpMind.Data" Version="1.0.8" />
     <PackageVersion Include="SharpMind.Inference" Version="1.0.8" />

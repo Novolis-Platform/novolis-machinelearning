@@ -50,4 +50,4 @@ Brought-in NuGets: `Microsoft.ML`, `Microsoft.ML.FastTree`, `Microsoft.ML.LightG
 
 ## Support
 
-Pre-release (`2026.1.*` on GitHub Packages).
+Pre-release (`2027.0.*` on GitHub Packages).
