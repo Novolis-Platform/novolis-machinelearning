@@ -60,43 +60,15 @@ public sealed class SharpMindTextTrainer : ILanguageModelTrainer
         if (corpus.Count == 0 || corpus.All(string.IsNullOrWhiteSpace))
             throw new ArgumentException("At least one non-empty training line is required.", nameof(corpus));
 
-        var workingDirectory = options.WorkingDirectory
-            ?? Path.Combine(Path.GetTempPath(), "novolis-sharpmind-train-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(workingDirectory);
-
+        var workingDirectory = await PrepareCorpusDirectoryAsync(corpus, options, cancellationToken).ConfigureAwait(false);
         var corpusPath = Path.Combine(workingDirectory, "corpus.txt");
-        await File.WriteAllLinesAsync(corpusPath, corpus, cancellationToken).ConfigureAwait(false);
-
-        var words = ExtractVocabulary(corpus, options.VocabularySize);
-        var tokenizer = TrainingTokenizerBuilder.BuildForVocab(words, options.VocabularySize, i => $"<extra_{i}>");
+        var tokenizer = BuildTokenizer(corpus, options);
 
         using var weights = ModelFactory.CreateForTraining(CreateModelConfig(options), CreateSharpMindConfig(options));
         WeightInitializer.InitializeRandomly(weights, options.Seed);
 
         using var model = ModelFactory.CreateTrainingTransformer(weights, CreateSharpMindConfig(options));
-        var parameters = model.Parameters().ToArray();
-        var ops = TrainingOpsFactory.Create(CreateSharpMindConfig(options));
-        using var optimizer = new AdamW(parameters, ops, options.LearningRate, weightDecay: 0f);
-        var scheduler = new ConstantScheduler(options.LearningRate);
-        var loader = CreateDataLoader(corpusPath, text => TokenizeWords(text, tokenizer), tokenizer.EosId, tokenizer.PadId, options);
-        var trainLoop = new TrainLoop(
-            model,
-            parameters,
-            loader,
-            optimizer,
-            scheduler,
-            ops,
-            new CrossEntropyLoss(),
-            config: new TrainConfig
-            {
-                TotalSteps = options.TotalSteps,
-                GradAccumSteps = 1,
-                GradClipNorm = 1.0f,
-                LogInterval = 1,
-                CheckpointDir = Path.Combine(workingDirectory, "checkpoints"),
-                CheckpointInterval = int.MaxValue,
-                KeepRecent = 1,
-            });
+        var trainLoop = CreateTrainLoop(model, corpusPath, tokenizer, options, workingDirectory);
 
         var steps = new List<LanguageModelTrainingStep>(options.TotalSteps);
         await trainLoop.RunAsync(
@@ -118,6 +90,64 @@ public sealed class SharpMindTextTrainer : ILanguageModelTrainer
             tokenizer.VocabSize,
             steps,
             workingDirectory);
+    }
+
+    private static async Task<string> PrepareCorpusDirectoryAsync(
+        IReadOnlyList<string> corpus,
+        SharpMindTextTrainingOptions options,
+        CancellationToken cancellationToken)
+    {
+        var workingDirectory = options.WorkingDirectory
+            ?? Path.Combine(Path.GetTempPath(), "novolis-sharpmind-train-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(workingDirectory);
+        await File.WriteAllLinesAsync(Path.Combine(workingDirectory, "corpus.txt"), corpus, cancellationToken)
+            .ConfigureAwait(false);
+        return workingDirectory;
+    }
+
+    private static global::SharpMind.Tokenization.Tokenizer BuildTokenizer(
+        IReadOnlyList<string> corpus,
+        SharpMindTextTrainingOptions options)
+    {
+        var words = ExtractVocabulary(corpus, options.VocabularySize);
+        return TrainingTokenizerBuilder.BuildForVocab(words, options.VocabularySize, i => $"<extra_{i}>");
+    }
+
+    private static TrainLoop CreateTrainLoop(
+        ITrainingModel model,
+        string corpusPath,
+        global::SharpMind.Tokenization.Tokenizer tokenizer,
+        SharpMindTextTrainingOptions options,
+        string workingDirectory)
+    {
+        var parameters = model.Parameters().ToArray();
+        var ops = TrainingOpsFactory.Create(CreateSharpMindConfig(options));
+        var optimizer = new AdamW(parameters, ops, options.LearningRate, weightDecay: 0f);
+        var scheduler = new ConstantScheduler(options.LearningRate);
+        var loader = CreateDataLoader(
+            corpusPath,
+            text => TokenizeWords(text, tokenizer),
+            tokenizer.EosId,
+            tokenizer.PadId,
+            options);
+        return new TrainLoop(
+            model,
+            parameters,
+            loader,
+            optimizer,
+            scheduler,
+            ops,
+            new CrossEntropyLoss(),
+            config: new TrainConfig
+            {
+                TotalSteps = options.TotalSteps,
+                GradAccumSteps = 1,
+                GradClipNorm = 1.0f,
+                LogInterval = 1,
+                CheckpointDir = Path.Combine(workingDirectory, "checkpoints"),
+                CheckpointInterval = int.MaxValue,
+                KeepRecent = 1,
+            });
     }
 
     private static ModelConfig CreateModelConfig(SharpMindTextTrainingOptions options)
