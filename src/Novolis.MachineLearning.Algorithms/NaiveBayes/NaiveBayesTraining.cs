@@ -5,6 +5,7 @@ internal static class NaiveBayesTraining
     public static IList<LabeledExample<TFeature, TLabel>> Materialize<TFeature, TLabel>(
         IEnumerable<LabeledExample<TFeature, TLabel>> examples,
         string paramName)
+        where TFeature : unmanaged, IEquatable<TFeature>
         where TLabel : notnull
     {
         ArgumentNullException.ThrowIfNull(examples);
@@ -17,6 +18,7 @@ internal static class NaiveBayesTraining
     public static (int FeatureCount, Dictionary<TLabel, List<Features<TFeature>>> ByLabel) GroupByLabel<TFeature, TLabel>(
         IList<LabeledExample<TFeature, TLabel>> materialized,
         string paramName)
+        where TFeature : unmanaged, IEquatable<TFeature>
         where TLabel : notnull
     {
         var featureCount = materialized[0].Features.Length;

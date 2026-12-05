@@ -114,7 +114,7 @@ public sealed class SharpMindTextTrainer : ILanguageModelTrainer
     }
 
     private static TrainLoop CreateTrainLoop(
-        ITrainingModel model,
+        Transformer model,
         string corpusPath,
         global::SharpMind.Tokenization.Tokenizer tokenizer,
         SharpMindTextTrainingOptions options,
