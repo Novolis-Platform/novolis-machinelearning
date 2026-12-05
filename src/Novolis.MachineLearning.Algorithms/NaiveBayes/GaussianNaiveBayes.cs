@@ -32,72 +32,28 @@ public sealed class GaussianNaiveBayesTrainer<TFeature, TLabel> : INaiveBayesTra
     /// <inheritdoc />
     public INaiveBayesClassifier<TFeature, TLabel> Fit(IEnumerable<LabeledExample<TFeature, TLabel>> examples)
     {
-        ArgumentNullException.ThrowIfNull(examples);
-
-        var materialized = examples as IList<LabeledExample<TFeature, TLabel>> ?? examples.ToList();
-        if (materialized.Count == 0)
-            throw new ArgumentException("At least one labeled example is required.", nameof(examples));
-
-        var featureCount = materialized[0].Features.Length;
+        var materialized = NaiveBayesTraining.Materialize(examples, nameof(examples));
+        var (featureCount, byLabel) = NaiveBayesTraining.GroupByLabel(materialized, nameof(examples));
         if (featureCount == 0)
             throw new ArgumentException("Feature vectors must be non-empty.", nameof(examples));
 
-        var byLabel = new Dictionary<TLabel, List<Features<TFeature>>>();
-        foreach (var example in materialized)
-        {
-            if (example.Label is null)
-                throw new ArgumentException("Labels must be non-null.", nameof(examples));
+        var classes = NaiveBayesTraining.OrderClassLabels(byLabel.Keys);
+        var models = BuildModels(classes, byLabel, featureCount, materialized.Count);
+        return new GaussianNaiveBayesClassifier<TFeature, TLabel>(featureCount, models);
+    }
 
-            if (example.Features.Length != featureCount)
-            {
-                throw new ArgumentException(
-                    $"All feature vectors must have length {featureCount}, but found {example.Features.Length}.",
-                    nameof(examples));
-            }
-
-            if (!byLabel.TryGetValue(example.Label, out var bucket))
-            {
-                bucket = [];
-                byLabel[example.Label] = bucket;
-            }
-
-            bucket.Add(example.Features);
-        }
-
-        var total = materialized.Count;
-        var classes = byLabel.Keys.OrderBy(static x => x?.ToString() ?? string.Empty, StringComparer.Ordinal).ToArray();
+    private GaussianClassModel<TLabel>[] BuildModels(
+        TLabel[] classes,
+        Dictionary<TLabel, List<Features<TFeature>>> byLabel,
+        int featureCount,
+        int total)
+    {
         var models = new GaussianClassModel<TLabel>[classes.Length];
-
         for (var c = 0; c < classes.Length; c++)
         {
             var label = classes[c];
             var rows = byLabel[label];
-            var means = new double[featureCount];
-            var variances = new double[featureCount];
-
-            for (var j = 0; j < featureCount; j++)
-            {
-                double sum = 0;
-                foreach (var row in rows)
-                    sum += ToDouble(row[j]);
-
-                var mean = sum / rows.Count;
-                double sumSq = 0;
-                foreach (var row in rows)
-                {
-                    var delta = ToDouble(row[j]) - mean;
-                    sumSq += delta * delta;
-                }
-
-                // Population variance with floor so a single-sample class still predicts.
-                var variance = rows.Count == 1
-                    ? _options.VarianceFloor
-                    : Math.Max(sumSq / rows.Count, _options.VarianceFloor);
-
-                means[j] = mean;
-                variances[j] = variance;
-            }
-
+            var (means, variances) = MeanAndVariance(rows, featureCount);
             models[c] = new GaussianClassModel<TLabel>(
                 label,
                 Math.Log(rows.Count / (double)total),
@@ -105,7 +61,47 @@ public sealed class GaussianNaiveBayesTrainer<TFeature, TLabel> : INaiveBayesTra
                 variances);
         }
 
-        return new GaussianNaiveBayesClassifier<TFeature, TLabel>(featureCount, models);
+        return models;
+    }
+
+    private (double[] Means, double[] Variances) MeanAndVariance(
+        IReadOnlyList<Features<TFeature>> rows,
+        int featureCount)
+    {
+        var means = new double[featureCount];
+        var variances = new double[featureCount];
+        for (var j = 0; j < featureCount; j++)
+        {
+            var mean = MeanForFeature(rows, j);
+            var variance = VarianceForFeature(rows, j, mean);
+            means[j] = mean;
+            variances[j] = variance;
+        }
+
+        return (means, variances);
+    }
+
+    private double MeanForFeature(IReadOnlyList<Features<TFeature>> rows, int featureIndex)
+    {
+        double sum = 0;
+        foreach (var row in rows)
+            sum += ToDouble(row[featureIndex]);
+        return sum / rows.Count;
+    }
+
+    private double VarianceForFeature(IReadOnlyList<Features<TFeature>> rows, int featureIndex, double mean)
+    {
+        if (rows.Count == 1)
+            return _options.VarianceFloor;
+
+        double sumSq = 0;
+        foreach (var row in rows)
+        {
+            var delta = ToDouble(row[featureIndex]) - mean;
+            sumSq += delta * delta;
+        }
+
+        return Math.Max(sumSq / rows.Count, _options.VarianceFloor);
     }
 
     private static double ToDouble(TFeature value) => double.CreateChecked(value);

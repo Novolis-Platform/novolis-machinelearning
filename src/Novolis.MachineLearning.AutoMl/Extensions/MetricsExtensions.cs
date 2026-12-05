@@ -33,40 +33,34 @@ public static class MetricsExtensions
     /// <summary>Formats cross-validated multiclass metrics.</summary>
     public static string ToFriendlyString(this IEnumerable<TrainCatalogBase.CrossValidationResult<MulticlassClassificationMetrics>> crossValResults)
     {
-        var metricsInMultipleFolds = crossValResults.Select(r => r.Metrics);
-
-        var microAccuracyValues = metricsInMultipleFolds.Select(m => m.MicroAccuracy);
-        var microAccuracyAverage = microAccuracyValues.Average();
-        var microAccuraciesStdDeviation = CalculateStandardDeviation(microAccuracyValues);
-        var microAccuraciesConfidenceInterval95 = CalculateConfidenceInterval95(microAccuracyValues);
-
-        var macroAccuracyValues = metricsInMultipleFolds.Select(m => m.MacroAccuracy);
-        var macroAccuracyAverage = macroAccuracyValues.Average();
-        var macroAccuraciesStdDeviation = CalculateStandardDeviation(macroAccuracyValues);
-        var macroAccuraciesConfidenceInterval95 = CalculateConfidenceInterval95(macroAccuracyValues);
-
-        var logLossValues = metricsInMultipleFolds.Select(m => m.LogLoss);
-        var logLossAverage = logLossValues.Average();
-        var logLossStdDeviation = CalculateStandardDeviation(logLossValues);
-        var logLossConfidenceInterval95 = CalculateConfidenceInterval95(logLossValues);
-
-        var logLossReductionValues = metricsInMultipleFolds.Select(m => m.LogLossReduction);
-        var logLossReductionAverage = logLossReductionValues.Average();
-        var logLossReductionStdDeviation = CalculateStandardDeviation(logLossReductionValues);
-        var logLossReductionConfidenceInterval95 = CalculateConfidenceInterval95(logLossReductionValues);
+        var metricsInMultipleFolds = crossValResults.Select(r => r.Metrics).ToArray();
+        var micro = SummarizeFoldMetric(metricsInMultipleFolds, static m => m.MicroAccuracy);
+        var macro = SummarizeFoldMetric(metricsInMultipleFolds, static m => m.MacroAccuracy);
+        var logLoss = SummarizeFoldMetric(metricsInMultipleFolds, static m => m.LogLoss);
+        var logLossReduction = SummarizeFoldMetric(metricsInMultipleFolds, static m => m.LogLossReduction);
 
         var stringBuilder = new StringBuilder();
         stringBuilder.AppendLine($"*************************************************************************************************************");
         stringBuilder.AppendLine($"*       Metrics for Multi-class Classification model      ");
         stringBuilder.AppendLine($"*------------------------------------------------------------------------------------------------------------");
-        stringBuilder.AppendLine($"*       Average MicroAccuracy:    {microAccuracyAverage:0.###}  - Standard deviation: ({microAccuraciesStdDeviation:#.###})  - Confidence Interval 95%: ({microAccuraciesConfidenceInterval95:#.###})");
-        stringBuilder.AppendLine($"*       Average MacroAccuracy:    {macroAccuracyAverage:0.###}  - Standard deviation: ({macroAccuraciesStdDeviation:#.###})  - Confidence Interval 95%: ({macroAccuraciesConfidenceInterval95:#.###})");
-        stringBuilder.AppendLine($"*       Average LogLoss:          {logLossAverage:#.###}  - Standard deviation: ({logLossStdDeviation:#.###})  - Confidence Interval 95%: ({logLossConfidenceInterval95:#.###})");
-        stringBuilder.AppendLine($"*       Average LogLossReduction: {logLossReductionAverage:#.###}  - Standard deviation: ({logLossReductionStdDeviation:#.###})  - Confidence Interval 95%: ({logLossReductionConfidenceInterval95:#.###})");
+        stringBuilder.AppendLine($"*       Average MicroAccuracy:    {micro.Average:0.###}  - Standard deviation: ({micro.StdDeviation:#.###})  - Confidence Interval 95%: ({micro.ConfidenceInterval95:#.###})");
+        stringBuilder.AppendLine($"*       Average MacroAccuracy:    {macro.Average:0.###}  - Standard deviation: ({macro.StdDeviation:#.###})  - Confidence Interval 95%: ({macro.ConfidenceInterval95:#.###})");
+        stringBuilder.AppendLine($"*       Average LogLoss:          {logLoss.Average:#.###}  - Standard deviation: ({logLoss.StdDeviation:#.###})  - Confidence Interval 95%: ({logLoss.ConfidenceInterval95:#.###})");
+        stringBuilder.AppendLine($"*       Average LogLossReduction: {logLossReduction.Average:#.###}  - Standard deviation: ({logLossReduction.StdDeviation:#.###})  - Confidence Interval 95%: ({logLossReduction.ConfidenceInterval95:#.###})");
         stringBuilder.AppendLine($"*************************************************************************************************************");
 
         return stringBuilder.ToString();
     }
+
+    private static FoldMetricSummary SummarizeFoldMetric<TMetrics>(
+        IReadOnlyList<TMetrics> folds,
+        Func<TMetrics, double> read)
+    {
+        var values = folds.Select(read).ToArray();
+        return new FoldMetricSummary(values.Average(), CalculateStandardDeviation(values), CalculateConfidenceInterval95(values));
+    }
+
+    private readonly record struct FoldMetricSummary(double Average, double StdDeviation, double ConfidenceInterval95);
 
     /// <summary>Formats regression metrics for console output.</summary>
     public static string ToFriendlyString(this RegressionMetrics metrics)
