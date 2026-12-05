@@ -32,35 +32,45 @@ public sealed class DenseNetwork : ITrainableNeuralNetwork, IMutableNeuralNetwor
         Random? random = null)
     {
         random ??= Random.Shared;
-        var allSizes = new int[hiddenSizes.Length + 2];
-        allSizes[0] = inputSize;
-        for (int i = 0; i < hiddenSizes.Length; i++)
-            allSizes[i + 1] = hiddenSizes[i];
-        allSizes[^1] = outputSize;
-
+        var allSizes = BuildLayerSizeStack(inputSize, hiddenSizes, outputSize);
         var layers = new DenseLayer[allSizes.Length - 1];
-        for (int l = 0; l < layers.Length; l++)
-        {
-            int inCount = allSizes[l];
-            int outCount = allSizes[l + 1];
-            double stddev = Math.Sqrt(2.0 / (inCount + outCount));
-            var weights = new double[inCount, outCount];
-            for (int i = 0; i < inCount; i++)
-                for (int j = 0; j < outCount; j++)
-                    weights[i, j] = NextGaussian(random) * stddev;
-            var biases = new double[outCount];
-            var act = (l == layers.Length - 1) ? ActivationKind.Linear : activation;
-            layers[l] = new DenseLayer
-            {
-                InputCount = inCount,
-                OutputCount = outCount,
-                Activation = act,
-                Weights = weights,
-                Biases = biases
-            };
-        }
+        for (var l = 0; l < layers.Length; l++)
+            layers[l] = CreateRandomLayer(allSizes[l], allSizes[l + 1], l == layers.Length - 1, activation, random);
 
         return new DenseNetwork { Name = name, Layers = layers };
+    }
+
+    private static int[] BuildLayerSizeStack(int inputSize, int[] hiddenSizes, int outputSize)
+    {
+        var allSizes = new int[hiddenSizes.Length + 2];
+        allSizes[0] = inputSize;
+        for (var i = 0; i < hiddenSizes.Length; i++)
+            allSizes[i + 1] = hiddenSizes[i];
+        allSizes[^1] = outputSize;
+        return allSizes;
+    }
+
+    private static DenseLayer CreateRandomLayer(
+        int inputCount,
+        int outputCount,
+        bool isOutputLayer,
+        ActivationKind activation,
+        Random random)
+    {
+        var stddev = Math.Sqrt(2.0 / (inputCount + outputCount));
+        var weights = new double[inputCount, outputCount];
+        for (var i = 0; i < inputCount; i++)
+        for (var j = 0; j < outputCount; j++)
+            weights[i, j] = NextGaussian(random) * stddev;
+
+        return new DenseLayer
+        {
+            InputCount = inputCount,
+            OutputCount = outputCount,
+            Activation = isOutputLayer ? ActivationKind.Linear : activation,
+            Weights = weights,
+            Biases = new double[outputCount],
+        };
     }
 
     /// <inheritdoc />
@@ -70,86 +80,54 @@ public sealed class DenseNetwork : ITrainableNeuralNetwork, IMutableNeuralNetwor
     /// <inheritdoc />
     public NetworkEvaluation Evaluate(ReadOnlySpan<double> input)
     {
-        int numLayers = Layers.Length;
+        var numLayers = Layers.Length;
         var activations = new double[numLayers + 1][];
         var weightedSums = new double[numLayers][];
-
         activations[0] = input.ToArray();
 
-        for (int l = 0; l < numLayers; l++)
+        for (var l = 0; l < numLayers; l++)
         {
             var layer = Layers[l];
-            var z = new double[layer.OutputCount];
-            var prevActivations = activations[l];
-
-            for (int j = 0; j < layer.OutputCount; j++)
-            {
-                double sum = layer.Biases[j];
-                for (int i = 0; i < layer.InputCount; i++)
-                    sum += prevActivations[i] * layer.Weights[i, j];
-                z[j] = sum;
-            }
-
-            weightedSums[l] = z;
-            var a = new double[layer.OutputCount];
-            for (int j = 0; j < layer.OutputCount; j++)
-                a[j] = ApplyActivation(layer.Activation, z[j]);
-            activations[l + 1] = a;
+            weightedSums[l] = ComputeLayerWeightedSums(layer, activations[l]);
+            activations[l + 1] = ActivateLayer(layer, weightedSums[l]);
         }
 
         return new NetworkEvaluation(activations[numLayers], activations, weightedSums);
+    }
+
+    private static double[] ComputeLayerWeightedSums(DenseLayer layer, double[] prevActivations)
+    {
+        var z = new double[layer.OutputCount];
+        for (var j = 0; j < layer.OutputCount; j++)
+            z[j] = WeightedSum(layer, prevActivations, j);
+        return z;
+    }
+
+    private static double[] ActivateLayer(DenseLayer layer, double[] weightedSums)
+    {
+        var activations = new double[layer.OutputCount];
+        for (var j = 0; j < layer.OutputCount; j++)
+            activations[j] = ApplyActivation(layer.Activation, weightedSums[j]);
+        return activations;
+    }
+
+    private static double WeightedSum(DenseLayer layer, double[] prevActivations, int outputIndex)
+    {
+        var sum = layer.Biases[outputIndex];
+        for (var i = 0; i < layer.InputCount; i++)
+            sum += prevActivations[i] * layer.Weights[i, outputIndex];
+        return sum;
     }
 
     /// <inheritdoc />
     public double TrainSupervised(ReadOnlySpan<double> input, ReadOnlySpan<double> target, double learningRate)
     {
         var eval = Evaluate(input);
-        int numLayers = Layers.Length;
-
-        var deltas = new double[numLayers][];
-        for (int l = 0; l < numLayers; l++)
-            deltas[l] = new double[Layers[l].OutputCount];
-
-        // Output layer delta
-        int last = numLayers - 1;
-        var outputActivations = eval.Activations[numLayers];
-        for (int j = 0; j < Layers[last].OutputCount; j++)
-            deltas[last][j] = (outputActivations[j] - target[j]) * ActivationDerivative(Layers[last].Activation, eval.WeightedSums[last][j]);
-
-        // Backpropagate
-        for (int l = last - 1; l >= 0; l--)
-        {
-            var nextLayer = Layers[l + 1];
-            for (int j = 0; j < Layers[l].OutputCount; j++)
-            {
-                double error = 0.0;
-                for (int k = 0; k < nextLayer.OutputCount; k++)
-                    error += deltas[l + 1][k] * nextLayer.Weights[j, k];
-                deltas[l][j] = error * ActivationDerivative(Layers[l].Activation, eval.WeightedSums[l][j]);
-            }
-        }
-
-        // Update weights and biases
-        for (int l = 0; l < numLayers; l++)
-        {
-            var layer = Layers[l];
-            var inputToLayer = eval.Activations[l];
-            for (int j = 0; j < layer.OutputCount; j++)
-            {
-                layer.Biases[j] -= learningRate * deltas[l][j];
-                for (int i = 0; i < layer.InputCount; i++)
-                    layer.Weights[i, j] -= learningRate * deltas[l][j] * inputToLayer[i];
-            }
-        }
-
-        // Return MSE
-        double mse = 0.0;
-        for (int j = 0; j < outputActivations.Length; j++)
-        {
-            double diff = outputActivations[j] - target[j];
-            mse += diff * diff;
-        }
-        return mse / outputActivations.Length;
+        var deltas = AllocateLayerDeltas();
+        FillSupervisedOutputDeltas(deltas, eval, target);
+        PropagateDeltasBackward(deltas, eval);
+        ApplyDeltaUpdatesAcrossLayers(deltas, eval, learningRate);
+        return MeanSquaredError(eval.Output, target);
     }
 
     /// <inheritdoc />
@@ -159,41 +137,113 @@ public sealed class DenseNetwork : ITrainableNeuralNetwork, IMutableNeuralNetwor
             throw new ArgumentException($"Expected length {OutputSize}, got {lossGradientWrtOutputActivation.Length}.", nameof(lossGradientWrtOutputActivation));
 
         var eval = Evaluate(input);
-        var numLayers = Layers.Length;
-        var deltas = new double[numLayers][];
-        for (var l = 0; l < numLayers; l++)
-            deltas[l] = new double[Layers[l].OutputCount];
+        var deltas = AllocateLayerDeltas();
+        FillGradientOutputDeltas(deltas, eval, lossGradientWrtOutputActivation);
+        PropagateDeltasBackward(deltas, eval);
+        ApplyDeltaUpdatesAcrossLayers(deltas, eval, learningRate);
+    }
 
-        var last = numLayers - 1;
+    private double[][] AllocateLayerDeltas()
+    {
+        var deltas = new double[Layers.Length][];
+        for (var l = 0; l < Layers.Length; l++)
+            deltas[l] = new double[Layers[l].OutputCount];
+        return deltas;
+    }
+
+    private void FillSupervisedOutputDeltas(double[][] deltas, NetworkEvaluation eval, ReadOnlySpan<double> target)
+    {
+        var last = Layers.Length - 1;
+        var outputActivations = eval.Activations[Layers.Length];
+        for (var j = 0; j < Layers[last].OutputCount; j++)
+        {
+            deltas[last][j] = (outputActivations[j] - target[j]) *
+                             ActivationDerivative(Layers[last].Activation, eval.WeightedSums[last][j]);
+        }
+    }
+
+    private void FillGradientOutputDeltas(
+        double[][] deltas,
+        NetworkEvaluation eval,
+        ReadOnlySpan<double> lossGradientWrtOutputActivation)
+    {
+        var last = Layers.Length - 1;
         for (var j = 0; j < Layers[last].OutputCount; j++)
         {
             deltas[last][j] = lossGradientWrtOutputActivation[j] *
                               ActivationDerivative(Layers[last].Activation, eval.WeightedSums[last][j]);
         }
+    }
 
-        for (var l = last - 1; l >= 0; l--)
+    private void PropagateDeltasBackward(double[][] deltas, NetworkEvaluation eval)
+    {
+        for (var l = Layers.Length - 2; l >= 0; l--)
+            PropagateDeltasForLayer(l, deltas, eval);
+    }
+
+    private void PropagateDeltasForLayer(int layerIndex, double[][] deltas, NetworkEvaluation eval)
+    {
+        var layer = Layers[layerIndex];
+        var nextLayer = Layers[layerIndex + 1];
+        var nextDeltas = deltas[layerIndex + 1];
+        for (var j = 0; j < layer.OutputCount; j++)
         {
-            var nextLayer = Layers[l + 1];
-            for (var j = 0; j < Layers[l].OutputCount; j++)
-            {
-                double error = 0.0;
-                for (var k = 0; k < nextLayer.OutputCount; k++)
-                    error += deltas[l + 1][k] * nextLayer.Weights[j, k];
-                deltas[l][j] = error * ActivationDerivative(Layers[l].Activation, eval.WeightedSums[l][j]);
-            }
+            var error = SumWeightedUpstreamDeltas(nextLayer, j, nextDeltas);
+            deltas[layerIndex][j] = error *
+                ActivationDerivative(layer.Activation, eval.WeightedSums[layerIndex][j]);
+        }
+    }
+
+    private static double SumWeightedUpstreamDeltas(DenseLayer nextLayer, int sourceNeuron, double[] nextDeltas)
+    {
+        var error = 0.0;
+        for (var k = 0; k < nextLayer.OutputCount; k++)
+            error += nextDeltas[k] * nextLayer.Weights[sourceNeuron, k];
+        return error;
+    }
+
+    private void ApplyDeltaUpdatesAcrossLayers(double[][] deltas, NetworkEvaluation eval, double learningRate)
+    {
+        for (var l = 0; l < Layers.Length; l++)
+            ApplyDeltaUpdatesForLayer(l, deltas, eval, learningRate);
+    }
+
+    private void ApplyDeltaUpdatesForLayer(
+        int layerIndex,
+        double[][] deltas,
+        NetworkEvaluation eval,
+        double learningRate)
+    {
+        var layer = Layers[layerIndex];
+        var inputToLayer = eval.Activations[layerIndex];
+        for (var j = 0; j < layer.OutputCount; j++)
+            ApplyDeltaUpdatesForOutput(layer, layerIndex, j, deltas, inputToLayer, learningRate);
+    }
+
+    private static void ApplyDeltaUpdatesForOutput(
+        DenseLayer layer,
+        int layerIndex,
+        int outputIndex,
+        double[][] deltas,
+        double[] inputToLayer,
+        double learningRate)
+    {
+        var delta = deltas[layerIndex][outputIndex];
+        layer.Biases[outputIndex] -= learningRate * delta;
+        for (var i = 0; i < layer.InputCount; i++)
+            layer.Weights[i, outputIndex] -= learningRate * delta * inputToLayer[i];
+    }
+
+    private static double MeanSquaredError(double[] output, ReadOnlySpan<double> target)
+    {
+        var mse = 0.0;
+        for (var j = 0; j < output.Length; j++)
+        {
+            var diff = output[j] - target[j];
+            mse += diff * diff;
         }
 
-        for (var l = 0; l < numLayers; l++)
-        {
-            var layer = Layers[l];
-            var inputToLayer = eval.Activations[l];
-            for (var j = 0; j < layer.OutputCount; j++)
-            {
-                layer.Biases[j] -= learningRate * deltas[l][j];
-                for (var i = 0; i < layer.InputCount; i++)
-                    layer.Weights[i, j] -= learningRate * deltas[l][j] * inputToLayer[i];
-            }
-        }
+        return mse / output.Length;
     }
 
     /// <inheritdoc />
@@ -234,32 +284,43 @@ public sealed class DenseNetwork : ITrainableNeuralNetwork, IMutableNeuralNetwor
     /// <inheritdoc />
     public void CopyFrom(INeuralNetwork other)
     {
-        if (other.InputSize != InputSize || other.OutputSize != OutputSize)
-            throw new InvalidOperationException("Network shapes do not match.");
-
-        if (other.LayerSizes.Count != LayerSizes.Count)
-            throw new InvalidOperationException("Network layer counts do not match.");
-
-        for (int i = 0; i < LayerSizes.Count; i++)
-            if (LayerSizes[i] != other.LayerSizes[i])
-                throw new InvalidOperationException($"Layer size mismatch at index {i}.");
-
+        ValidateCopyShape(other);
         if (other is not DenseNetwork otherDense)
             throw new InvalidOperationException("Can only copy from another DenseNetwork.");
 
-        for (int l = 0; l < Layers.Length; l++)
-        {
-            if (Layers[l].Activation != otherDense.Layers[l].Activation)
-                throw new InvalidOperationException($"Activation kind mismatch at layer {l}.");
+        for (var l = 0; l < Layers.Length; l++)
+            CopyLayerFrom(Layers[l], otherDense.Layers[l], l);
+    }
 
-            var src = otherDense.Layers[l];
-            var dst = Layers[l];
-            for (int i = 0; i < dst.InputCount; i++)
-                for (int j = 0; j < dst.OutputCount; j++)
-                    dst.Weights[i, j] = src.Weights[i, j];
-            for (int j = 0; j < dst.OutputCount; j++)
-                dst.Biases[j] = src.Biases[j];
+    private void ValidateCopyShape(INeuralNetwork other)
+    {
+        if (other.InputSize != InputSize || other.OutputSize != OutputSize)
+            throw new InvalidOperationException("Network shapes do not match.");
+        if (other.LayerSizes.Count != LayerSizes.Count)
+            throw new InvalidOperationException("Network layer counts do not match.");
+        for (var i = 0; i < LayerSizes.Count; i++)
+        {
+            if (LayerSizes[i] != other.LayerSizes[i])
+                throw new InvalidOperationException($"Layer size mismatch at index {i}.");
         }
+    }
+
+    private static void CopyLayerFrom(DenseLayer destination, DenseLayer source, int layerIndex)
+    {
+        if (destination.Activation != source.Activation)
+            throw new InvalidOperationException($"Activation kind mismatch at layer {layerIndex}.");
+
+        for (var j = 0; j < destination.OutputCount; j++)
+        {
+            destination.Biases[j] = source.Biases[j];
+            CopyWeightColumn(destination, source, j);
+        }
+    }
+
+    private static void CopyWeightColumn(DenseLayer destination, DenseLayer source, int columnIndex)
+    {
+        for (var i = 0; i < destination.InputCount; i++)
+            destination.Weights[i, columnIndex] = source.Weights[i, columnIndex];
     }
 
     /// <summary>Exports the network to a persistable snapshot.</summary>
